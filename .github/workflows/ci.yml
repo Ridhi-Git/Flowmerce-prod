@@ -103,25 +103,44 @@ jobs:
         run: python scripts/ci_smoke.py --web
 
   container:
-    name: Hosted container
-    # Builds the image Render runs and checks the sign-in gate and the API inside it (no real keys, empty data).
+    name: Hosted container (${{ matrix.served }})
+    # Builds the hosted image and checks the sign-in gate, the API and large uploads inside it (no real keys, empty
+    # data): at its own address and under /flowmerce as on the live server, both with the live server's 1 GB of memory.
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - served: own address
+            path: ""
+          - served: under /flowmerce
+            path: /flowmerce
+    env:
+      ADDRESS: http://127.0.0.1:10000${{ matrix.path }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build the image
-        run: docker build -t flowmerce-hosted .
-      - name: Start it the way Render does
+        run: docker build --build-arg NEXT_PUBLIC_BASE_PATH=${{ matrix.path }} -t flowmerce-hosted .
+      - name: Start it the way the live server does
         run: |
-          docker run -d --name fm -p 10000:10000 -e FLOWMERCE_LOGIN_PASSWORD=ci-only-password-0123456789 flowmerce-hosted
-          for i in $(seq 1 60); do curl -fs http://127.0.0.1:10000/healthz && break; sleep 2; done
-      - name: Probe the gate and the API
-        run: python3 scripts/hosted_probe.py http://127.0.0.1:10000 ci-only-password-0123456789
+          docker run -d --name fm --memory 1g --memory-swap 1g -p 10000:10000 -e FLOWMERCE_LOGIN_PASSWORD=ci-only-password-0123456789 flowmerce-hosted
+          for i in $(seq 1 60); do curl -fs "$ADDRESS/healthz" && break; sleep 2; done
+      - name: Probe the gate, the API and large uploads
+        run: python3 scripts/hosted_probe.py "$ADDRESS" ci-only-password-0123456789
+      - name: Stayed inside 1 GB of memory
+        run: |
+          docker stats --no-stream fm
+          test "$(docker inspect -f '{{.State.Running}} {{.State.OOMKilled}}' fm)" = "true false"
       - name: Refuses to start without a password
         run: |
           if docker run --rm flowmerce-hosted; then echo "::error::started without FLOWMERCE_LOGIN_PASSWORD"; exit 1; fi
+      - name: Refuses to start with a store key but no store address
+        run: |
+          if timeout 60 docker run --rm -e FLOWMERCE_LOGIN_PASSWORD=ci-only-password-0123456789 -e CPC_SHOPIFY_ADMIN_TOKEN=made-up flowmerce-hosted > out.txt 2>&1; then echo "::error::started without CPC_SHOPIFY_SHOP"; exit 1; fi
+          grep "CPC_SHOPIFY_SHOP is not" out.txt
       - name: Container log
         if: ${{ !cancelled() }}
         run: docker logs fm 2>&1 | tail -60
