@@ -70,6 +70,9 @@ jobs:
         run: npm ci
       - name: Build (Next.js)
         run: npm run build
+      - name: Screen tests
+        if: ${{ !cancelled() }}
+        run: node --test "tests/*.test.mjs"
 
   smoke:
     name: Smoke test
