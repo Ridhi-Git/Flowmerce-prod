@@ -34,5 +34,5 @@ python scripts\run_flowmerce.py
 pytest
 ruff check .
 mypy
-cd frontend; node --test tests/; npm run build
+cd frontend; node --test "tests/*.test.mjs"; npm run build
 ```

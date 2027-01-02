@@ -3,6 +3,7 @@
 Used only by the Dockerfile; on your own computer keep using scripts/run_flowmerce.py.
 
     1. Refuses to start without FLOWMERCE_LOGIN_PASSWORD (16+ characters): the app has no other sign-in.
+       It also refuses when a store's Shopify key is set without that store's address (check_store_addresses).
     2. Google key: GOOGLE_SERVICE_ACCOUNT_JSON (the key file's contents) is written to secrets/google-key.json;
        otherwise a Render secret file /etc/secrets/google-key.json is used when present.
     3. SEO database (data/blog-ops.sqlite): when LITESTREAM_BUCKET is set, it is restored from Supabase Storage
@@ -33,6 +34,13 @@ FRONTEND = ROOT / "frontend"
 DB_FILE = ROOT / "data" / "blog-ops.sqlite"
 LITESTREAM_CONFIG = ROOT / "deploy" / "litestream.yml"
 API_PORT = 18787
+# Every setting that holds a store's Shopify login: the store's own app, and the sync jobs' app (Ridhi is RBP there).
+STORE_LOGINS = {
+    "RIDHI": ("RIDHI_SHOPIFY_ADMIN_TOKEN", "RIDHI_SHOPIFY_CLIENT_ID", "RIDHI_SHOPIFY_CLIENT_SECRET",
+              "FLOWMERCE_RBP_CLIENT_ID", "FLOWMERCE_RBP_CLIENT_SECRET"),
+    "CPC": ("CPC_SHOPIFY_ADMIN_TOKEN", "CPC_SHOPIFY_CLIENT_ID", "CPC_SHOPIFY_CLIENT_SECRET",
+            "FLOWMERCE_CPC_CLIENT_ID", "FLOWMERCE_CPC_CLIENT_SECRET"),
+}
 
 
 def log(message: str) -> None:
@@ -54,6 +62,18 @@ def check_password() -> None:
     # only with it, so nothing but the frontend gate can ask it to check a password.
     os.environ["FLOWMERCE_INTERNAL_SECRET"] = secrets.token_urlsafe(32)
     os.environ["FLOWMERCE_API_ORIGIN"] = f"http://127.0.0.1:{API_PORT}"
+
+
+def check_store_addresses() -> None:
+    """The built-in store addresses are made up (this repository is public). A real Shopify key must never be sent to
+    one of them, so a store with a key and no address of its own stops the start (2 Jan 2027)."""
+    for store, logins in STORE_LOGINS.items():
+        has_key = any(os.environ.get(name, "").strip() for name in logins)
+        if has_key and not os.environ.get(f"{store}_SHOPIFY_SHOP", "").strip():
+            fail(f"{store}'s Shopify key is set but {store}_SHOPIFY_SHOP is not. Add the store's own "
+                 "....myshopify.com address in the host's settings, then deploy again.")
+    if not os.environ.get("AMAZON_MCF_SHEET_ID", "").strip():
+        log("WARNING: AMAZON_MCF_SHEET_ID is not set. Shipping does not read the Amazon tracking sheet.")
 
 
 def setup_google_key() -> None:
@@ -153,6 +173,7 @@ def wait_for_port(port: int, proc: subprocess.Popen[bytes], seconds: int = 90) -
 
 def main() -> None:
     check_password()
+    check_store_addresses()
     setup_google_key()
     use_litestream = litestream_enabled()
     if use_litestream:
